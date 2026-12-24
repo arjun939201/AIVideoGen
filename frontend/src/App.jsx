@@ -37,11 +37,16 @@ const CAMERA_MOTIONS = [
 
 const TRANSITION_EFFECTS = [
   { id: "auto", label: "Auto AI Atmosphere" },
-  { id: "fireflies", label: "Glowing Fireflies" },
+  { id: "fireflies", label: "Glowing Fireflies + Light Sweep" },
   { id: "bubbles", label: "Rising Underwater Bubbles" },
-  { id: "rain", label: "Atmospheric Rain" },
-  { id: "focus_pull", label: "Rack Focus Pull" },
-  { id: "bloom_fade", label: "Dreamy Bloom Fade" },
+  { id: "rain", label: "Atmospheric Depth Rain" },
+  { id: "embers", label: "Warm Rising Embers + Bloom" },
+  { id: "petals", label: "Drifting Blossom Petals" },
+  { id: "snow", label: "Soft Falling Snow" },
+  { id: "focus_pull", label: "Cinema Rack Focus Pull" },
+  { id: "bloom_fade", label: "Anamorphic Bloom Fade" },
+  { id: "light_leak", label: "Golden Light Leak Sweep" },
+  { id: "iris_reveal", label: "Aperture Iris Reveal" },
 ];
 
 const SCENE_TRANSITIONS = [

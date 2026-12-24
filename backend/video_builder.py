@@ -139,6 +139,7 @@ def join_clips_with_xfade(
     transition: str = "fade",
     transition_duration: float = 0.5,
     clip_durations: Optional[Sequence[float]] = None,
+    transitions: Optional[Sequence[str]] = None,
     fps: int = 24,
 ) -> float:
     """
@@ -146,6 +147,7 @@ def join_clips_with_xfade(
 
     Pairwise merging guarantees at most 2 active decoders in memory at once,
     keeping peak RSS comfortably under Render's 512 MB limit.
+    Supports either one shared `transition` or per-boundary `transitions`.
     Returns the final video duration in seconds.
     """
     if not clip_paths:
@@ -164,7 +166,7 @@ def join_clips_with_xfade(
 
     min_duration = min(durations)
     safe_td = max(0.15, min(float(transition_duration), min_duration * 0.45))
-    safe_transition = normalize_xfade_transition(transition)
+    fallback_transition = normalize_xfade_transition(transition)
 
     work_dir = os.path.dirname(os.path.abspath(output_path))
     current_path = clip_paths[0]
@@ -181,13 +183,18 @@ def join_clips_with_xfade(
                 if is_final
                 else os.path.join(work_dir, f"_xfade_step_{idx}.mp4")
             )
+            boundary_transition = (
+                normalize_xfade_transition(transitions[idx - 1])
+                if transitions and (idx - 1) < len(transitions)
+                else fallback_transition
+            )
 
             _xfade_pair(
                 first_path=current_path,
                 second_path=next_path,
                 output_path=step_output,
                 first_duration=current_duration,
-                transition=safe_transition,
+                transition=boundary_transition,
                 transition_duration=safe_td,
                 fps=fps,
             )

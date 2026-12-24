@@ -4,7 +4,13 @@ from fastapi import FastAPI, BackgroundTasks, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from supabase import create_client, Client
-from pipeline import run_video_generation_pipeline
+from pipeline import (
+    VALID_ATMOSPHERE_EFFECTS,
+    VALID_OBJECT_MOTIONS,
+    run_video_generation_pipeline,
+)
+from video_builder import ALLOWED_XFADE_TRANSITIONS
+from animation_engine import EASING_FUNCTIONS
 
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
@@ -37,6 +43,26 @@ def root():
 @app.get("/health")
 def health_check():
     return {"status": "ok", "service": "FrameFlow AI Video Generator"}
+
+@app.get("/api/capabilities")
+def get_capabilities():
+    return {
+        "engine": "FrameComposer 2.5D v2",
+        "fps": 24,
+        "resolution": {"width": 768, "height": 512},
+        "max_scenes": 3,
+        "object_motions": list(VALID_OBJECT_MOTIONS),
+        "atmosphere_effects": list(VALID_ATMOSPHERE_EFFECTS),
+        "scene_transitions": list(ALLOWED_XFADE_TRANSITIONS),
+        "easing_curves": sorted(EASING_FUNCTIONS.keys()),
+        "frame_transitions": [
+            "rack_focus",
+            "bloom_fade",
+            "light_leak",
+            "iris_reveal",
+            "temporal_shutter",
+        ],
+    }
 
 @app.post("/api/generate")
 def create_video_job(req: GenerateRequest, background_tasks: BackgroundTasks):

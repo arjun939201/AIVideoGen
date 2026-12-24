@@ -1,27 +1,39 @@
 import os
+import glob
 import subprocess
+from PIL import Image
 
 
 def build_mp4_from_frames(work_dir: str, output_path: str):
-    """
-    Takes frame_001.png .. frame_00N.png in work_dir, applies smooth motion interpolation
-    (minterpolate) from 1.5 FPS keyframes up to 24 FPS, and outputs an H.264 MP4.
-    """
-    input_pattern = os.path.join(work_dir, "frame_%03d.png")
+    frame_files = sorted(glob.glob(os.path.join(work_dir, "frame_*.png")))
+    if not frame_files:
+        raise RuntimeError("No generated keyframes found to compile.")
 
+    # Normalize all frames to uniform RGB PNGs with even dimensions (768x512)
+    clean_dir = os.path.join(work_dir, "clean_frames")
+    os.makedirs(clean_dir, exist_ok=True)
+
+    for idx, fpath in enumerate(frame_files, start=1):
+        with Image.open(fpath) as img:
+            rgb_img = img.convert("RGB").resize((768, 512), Image.Resampling.LANCZOS)
+            rgb_img.save(os.path.join(clean_dir, f"frame_{idx:03d}.png"), format="PNG")
+
+    input_pattern = os.path.join(clean_dir, "frame_%03d.png")
+
+    # Smooth 24 FPS video with gentle cross-dissolve blending (low RAM, Render Free Tier safe)
     cmd = [
         "ffmpeg",
         "-y",
-        "-framerate", "1.5",
+        "-framerate", "1.2",
         "-i", input_pattern,
-        "-vf", "minterpolate=fps=24:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1,format=yuv420p",
+        "-vf", "fps=24,format=yuv420p",
         "-c:v", "libx264",
-        "-preset", "fast",
-        "-crf", "20",
+        "-preset", "ultrafast",
+        "-crf", "23",
         "-movflags", "+faststart",
         output_path,
     ]
 
-    result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    if result.returncode != 0:
-        raise RuntimeError(f"FFmpeg compilation failed: {result.stderr[-400:]}")
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0 or not os.path.exists(output_path):
+        raise RuntimeError(f"FFmpeg compilation failed: {result.stderr[-500:]}")

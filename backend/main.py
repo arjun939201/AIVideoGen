@@ -3,87 +3,82 @@ import uuid
 from fastapi import FastAPI, BackgroundTasks, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from dotenv import load_dotenv
 from supabase import create_client, Client
-
 from pipeline import run_video_generation_pipeline
-
-load_dotenv()
 
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
 
-if not SUPABASE_URL or not SUPABASE_KEY:
-    raise RuntimeError("Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in environment.")
-
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-app = FastAPI(title="FrameFlow AI Video Generator API", version="1.0.0")
+app = FastAPI(title="FrameFlow AI Video Generator")
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-
 class GenerateRequest(BaseModel):
-    prompt: str = Field(..., min_length=3, max_length=500, description="Scene description")
-    style: str = Field(default="cinematic anime", max_length=100, description="Visual art style")
-    num_frames: int = Field(default=4, ge=3, le=6, description="Number of keyframes to generate")
+    prompt: str = Field(..., min_length=3, max_length=500)
+    style: str = Field(default="cinematic anime")
+    num_frames: int = Field(default=4, ge=3, le=6)
+    motion_type: str = Field(default="auto")
+    transition_effect: str = Field(default="auto")
 
+@app.get("/")
+def root():
+    return {"status": "online", "service": "FrameFlow AI Video Generator"}
 
 @app.get("/health")
 def health_check():
     return {"status": "ok", "service": "FrameFlow AI Video Generator"}
 
-
 @app.post("/api/generate")
 def create_video_job(req: GenerateRequest, background_tasks: BackgroundTasks):
     job_id = str(uuid.uuid4())
-
-    job_record = {
+    job_data = {
         "id": job_id,
-        "prompt": req.prompt.strip(),
-        "style": req.style.strip(),
+        "prompt": req.prompt,
+        "style": req.style,
+        "num_frames": req.num_frames,
         "status": "queued",
         "progress": 5,
-        "status_message": "Job initialized..."
+        "status_message": "Job queued...",
     }
 
-    res = supabase.table("video_jobs").insert(job_record).execute()
+    res = supabase.table("video_jobs").insert(job_data).execute()
     if not res.data:
-        raise HTTPException(status_code=500, detail="Failed to create job in Supabase.")
+        raise HTTPException(status_code=500, detail="Failed to create video job in database.")
 
     background_tasks.add_task(
         run_video_generation_pipeline,
         job_id=job_id,
-        prompt=req.prompt.strip(),
-        style=req.style.strip(),
+        prompt=req.prompt,
+        style=req.style,
         num_frames=req.num_frames,
+        motion_type=req.motion_type,
+        transition_effect=req.transition_effect,
         supabase=supabase,
     )
-
     return {"job_id": job_id, "status": "queued"}
 
-
-@app.get("/api/jobs/{job_id}")
+@app.get("/api/status/{job_id}")
 def get_job_status(job_id: str):
-    res = supabase.table("video_jobs").select("*").eq("id", job_id).execute()
+    res = supabase.table("video_jobs").select("*").eq("id", job_id).single().execute()
     if not res.data:
-        raise HTTPException(status_code=404, detail="Job not found")
-    return res.data[0]
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return res.data
 
-
-@app.get("/api/jobs")
-def list_recent_jobs(limit: int = 12):
+@app.get("/api/history")
+def get_recent_jobs():
     res = (
         supabase.table("video_jobs")
         .select("*")
         .order("created_at", desc=True)
-        .limit(limit)
+        .limit(8)
         .execute()
     )
-    return res.data or []
+    return {"jobs": res.data or []}

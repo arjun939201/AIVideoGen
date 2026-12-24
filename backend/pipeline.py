@@ -22,13 +22,12 @@ def update_job(supabase: Client, job_id: str, **fields):
 
 def direct_master_scene(user_prompt: str, style: str, motion_type: str, transition_effect: str) -> dict:
     system_instruction = (
-        "You are an expert animation director. Enhance the user's scene into ONE ultra-detailed "
-        "single-frame visual prompt, and choose the best camera motion and transition effect if set to 'auto'. "
-        "Return ONLY valid JSON with keys: "
-        "'master_prompt' (rich visual description in the requested art style), "
+        "You are an animation director. Convert the user's idea into ONE rich single-frame visual prompt, "
+        "and pick camera motion and transition effect if set to 'auto'. Return ONLY valid JSON with keys: "
+        "'master_prompt' (detailed visual description), "
         "'motion_type' (one of: 'zoom_in', 'zoom_out', 'pan_right', 'pan_left', 'arc_drift'), "
         "'transition_effect' (one of: 'focus_pull', 'bloom_fade', 'fireflies', 'rain', 'clean_cut'), and "
-        "'frame_notes' (a list of 3 short strings describing the Start, Mid, and End keyframe states)."
+        "'frame_notes' (list of 3 short strings for Start, Mid, and End keyframes)."
     )
 
     response = groq_client.chat.completions.create(
@@ -38,13 +37,13 @@ def direct_master_scene(user_prompt: str, style: str, motion_type: str, transiti
             {
                 "role": "user",
                 "content": (
-                    f"Scene: {user_prompt}\nArt Style: {style}\n"
-                    f"Preferred Motion: {motion_type}\nPreferred Effect: {transition_effect}"
+                    f"Scene: {user_prompt}\nStyle: {style}\n"
+                    f"Motion: {motion_type}\nEffect: {transition_effect}"
                 ),
             },
         ],
         response_format={"type": "json_object"},
-        temperature=0.45,
+        temperature=0.4,
     )
 
     parsed = json.loads(response.choices[0].message.content)
@@ -52,13 +51,13 @@ def direct_master_scene(user_prompt: str, style: str, motion_type: str, transiti
     chosen_effect = parsed.get("transition_effect", "focus_pull") if transition_effect == "auto" else transition_effect
 
     return {
-        "master_prompt": parsed.get("master_prompt", f"{style}, {user_prompt}, highly detailed masterpiece"),
+        "master_prompt": parsed.get("master_prompt", f"{style}, {user_prompt}, highly detailed"),
         "motion_type": chosen_motion,
         "transition_effect": chosen_effect,
         "frame_notes": parsed.get("frame_notes", [
-            f"Start (Frame 1): {chosen_effect} entry transition",
-            f"Middle: Smooth {chosen_motion} camera glide",
-            "End: Stabilized hero framing hold"
+            f"Start: {chosen_effect} transition entry",
+            f"Middle: Smooth {chosen_motion} glide",
+            "End: Stabilized hero frame"
         ]),
     }
 
@@ -69,18 +68,19 @@ def generate_master_image(prompt: str, seed: int, output_path: str, retries: int
         headers["Authorization"] = f"Bearer {POLLINATIONS_API_KEY}"
 
     for attempt in range(retries):
-        model_name = "flux" if attempt < 5 else "turbo"
+        # Use flux on first 3 tries, switch to ultra-fast turbo if busy
+        model_name = "flux" if attempt < 3 else "turbo"
         url = urllib.parse.urlunparse((
             "https",
             "image.pollinations.ai",
             "/prompt/" + encoded_prompt,
             "",
-            f"width=1024&height=720&seed={seed}&model={model_name}&nologo=true",
+            f"width=896&height=600&seed={seed}&model={model_name}&nologo=true",
             "",
         ))
 
         try:
-            resp = requests.get(url, headers=headers, timeout=90)
+            resp = requests.get(url, headers=headers, timeout=60)
             if resp.status_code == 200 and resp.content:
                 with open(output_path, "wb") as f:
                     f.write(resp.content)
@@ -88,75 +88,71 @@ def generate_master_image(prompt: str, seed: int, output_path: str, retries: int
 
             if resp.status_code in (402, 429):
                 match = re.search(r"Retry after (\d+)s", resp.text)
-                wait_seconds = int(match.group(1)) + 3 if match else 47
+                wait_seconds = int(match.group(1)) + 2 if match else 46
                 time.sleep(wait_seconds)
                 continue
 
             if attempt == retries - 1:
                 raise RuntimeError(f"Image API error ({resp.status_code}): {resp.text[:200]}")
-            time.sleep(5)
+            time.sleep(3)
 
         except Exception as exc:
             if attempt == retries - 1:
                 raise RuntimeError(f"Image API error: {str(exc)}")
-            time.sleep(5)
+            time.sleep(3)
 
 def synthesize_controlled_frames(
     master_path: str,
     work_dir: str,
     motion_type: str,
     transition_effect: str,
-    total_frames: int = 72,
+    total_frames: int = 48,
 ):
-    """Generates smooth 24-FPS frames with keyframe camera curves + visual transition effects."""
+    """High-speed 24-FPS frame synthesis optimized for 0.1 CPU."""
     out_w, out_h = 768, 512
 
     with Image.open(master_path) as raw_img:
         rgb = raw_img.convert("RGB")
-        # Crop bottom 6% to cleanly remove any corner watermark before camera framing
         w, h = rgb.size
-        cropped_clean = rgb.crop((0, 0, w, int(h * 0.94)))
-        base_img = cropped_clean.resize((1024, 682), Image.Resampling.LANCZOS)
+        # Crop bottom 6% to remove corner watermark cleanly
+        base_img = rgb.crop((0, 0, w, int(h * 0.94))).resize((896, 598), Image.Resampling.BILINEAR)
 
     src_w, src_h = base_img.size
 
-    # Pre-seed deterministic particles for fireflies or rain
     rng = random.Random(42)
     particles = [
         {
             "x": rng.uniform(0, out_w),
             "y": rng.uniform(0, out_h),
-            "r": rng.uniform(1.8, 4.2),
-            "speed_x": rng.uniform(-0.8, 0.8),
-            "speed_y": rng.uniform(-1.4, -0.4) if transition_effect == "fireflies" else rng.uniform(9.0, 15.0),
+            "r": rng.uniform(1.8, 3.8),
+            "speed_x": rng.uniform(-1.0, 1.0),
+            "speed_y": rng.uniform(-1.8, -0.5) if transition_effect == "fireflies" else rng.uniform(12.0, 18.0),
             "phase": rng.uniform(0, 2 * math.pi),
         }
-        for _ in range(36 if transition_effect == "fireflies" else 65)
+        for _ in range(28 if transition_effect == "fireflies" else 50)
     ]
 
     for i in range(total_frames):
         t = i / max(1, total_frames - 1)
-        # Cubic ease-in-out curve across keyframes
         ease = t * t * (3.0 - 2.0 * t)
 
-        # 1. Camera Keyframe Trajectory
         if motion_type == "zoom_out":
-            zoom = 1.18 - 0.16 * ease
+            zoom = 1.16 - 0.14 * ease
             pan_x, pan_y = 0.5, 0.5
         elif motion_type == "pan_right":
-            zoom = 1.14
+            zoom = 1.13
             pan_x = 0.15 + 0.70 * ease
             pan_y = 0.5
         elif motion_type == "pan_left":
-            zoom = 1.14
+            zoom = 1.13
             pan_x = 0.85 - 0.70 * ease
             pan_y = 0.5
         elif motion_type == "arc_drift":
-            zoom = 1.06 + 0.10 * math.sin(t * math.pi)
-            pan_x = 0.5 + 0.22 * math.sin((t - 0.5) * math.pi)
-            pan_y = 0.5 - 0.12 * math.cos(t * math.pi)
+            zoom = 1.05 + 0.09 * math.sin(t * math.pi)
+            pan_x = 0.5 + 0.20 * math.sin((t - 0.5) * math.pi)
+            pan_y = 0.5 - 0.10 * math.cos(t * math.pi)
         else:  # zoom_in
-            zoom = 1.02 + 0.16 * ease
+            zoom = 1.02 + 0.14 * ease
             pan_x = 0.5 + 0.03 * math.sin(t * math.pi)
             pan_y = 0.5 - 0.02 * math.sin(t * math.pi)
 
@@ -165,32 +161,27 @@ def synthesize_controlled_frames(
         left = int(max(0, src_w - crop_w) * pan_x)
         top = int(max(0, src_h - crop_h) * pan_y)
 
-        frame = base_img.crop((left, top, left + crop_w, top + crop_h))
-        frame = frame.resize((out_w, out_h), Image.Resampling.LANCZOS)
+        # BILINEAR is 4x faster than LANCZOS on 0.1 CPU with smooth subpixel motion
+        frame = base_img.crop((left, top, left + crop_w, top + crop_h)).resize(
+            (out_w, out_h), Image.Resampling.BILINEAR
+        )
 
-        # 2. Apply Transition & Atmospheric Effects Across Frames
-        if transition_effect == "focus_pull":
-            # Rack-focus blur in first 28% of frames + smooth fade-in
-            if t < 0.28:
-                blur_radius = 7.0 * (1.0 - (t / 0.28))
-                frame = frame.filter(ImageFilter.GaussianBlur(radius=blur_radius))
-                fade_factor = 0.35 + 0.65 * (t / 0.28)
-                frame = ImageEnhance.Brightness(frame).enhance(fade_factor)
+        if transition_effect == "focus_pull" and t < 0.25:
+            blur_radius = 6.0 * (1.0 - (t / 0.25))
+            frame = frame.filter(ImageFilter.BoxBlur(radius=blur_radius))
+            frame = ImageEnhance.Brightness(frame).enhance(0.4 + 0.6 * (t / 0.25))
 
         elif transition_effect == "bloom_fade":
-            # Dreamy light bloom at entry (0..0.2) and exit (0.85..1.0)
             if t < 0.20:
-                boost = 1.0 + 0.55 * (1.0 - t / 0.20)
-                frame = ImageEnhance.Brightness(frame).enhance(boost)
-            elif t > 0.85:
-                fade_out = 1.0 - 0.75 * ((t - 0.85) / 0.15)
-                frame = ImageEnhance.Brightness(frame).enhance(max(0.15, fade_out))
+                frame = ImageEnhance.Brightness(frame).enhance(1.0 + 0.5 * (1.0 - t / 0.20))
+            elif t > 0.82:
+                frame = ImageEnhance.Brightness(frame).enhance(max(0.15, 1.0 - 0.75 * ((t - 0.82) / 0.18)))
 
         elif transition_effect == "fireflies":
             overlay = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
             draw = ImageDraw.Draw(overlay)
             for p in particles:
-                px = (p["x"] + p["speed_x"] * i + 12 * math.sin(t * 6 + p["phase"])) % out_w
+                px = (p["x"] + p["speed_x"] * i + 10 * math.sin(t * 6 + p["phase"])) % out_w
                 py = (p["y"] + p["speed_y"] * i) % out_h
                 alpha = int(130 + 115 * math.sin(t * 10 + p["phase"]))
                 r = p["r"]
@@ -202,16 +193,13 @@ def synthesize_controlled_frames(
             overlay = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
             draw = ImageDraw.Draw(overlay)
             for p in particles:
-                px = (p["x"] - 2.5 * i) % out_w
+                px = (p["x"] - 3.0 * i) % out_w
                 py = (p["y"] + p["speed_y"] * i) % out_h
                 draw.line((px, py, px - 4, py + 14), fill=(200, 225, 255, 115), width=1)
             frame = Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
 
-        # Gentle ambient breathing light across all modes
-        pulse = 1.0 + 0.025 * math.sin(t * 2.0 * math.pi)
-        frame = ImageEnhance.Brightness(frame).enhance(pulse)
-
-        frame.save(os.path.join(work_dir, f"frame_{i + 1:03d}.png"), format="PNG")
+        # Save PNG with compress_level=1 for fast disk I/O
+        frame.save(os.path.join(work_dir, f"frame_{i + 1:03d}.png"), format="PNG", compress_level=1)
 
 def run_video_generation_pipeline(
     job_id: str,
@@ -231,7 +219,7 @@ def run_video_generation_pipeline(
             job_id,
             status="processing",
             progress=15,
-            status_message="Directing keyframes & transition curve with Groq...",
+            status_message="Directing scene & camera curve with Groq...",
         )
         direction = direct_master_scene(prompt, style, motion_type, transition_effect)
         update_job(
@@ -246,12 +234,13 @@ def run_video_generation_pipeline(
         master_path = os.path.join(work_dir, "master.png")
         generate_master_image(direction["master_prompt"], seed=fixed_seed, output_path=master_path)
 
-        total_video_frames = num_frames * 18
+        # 12 frames per slider unit -> 36 to 72 frames (1.5s to 3.0s at 24 FPS)
+        total_video_frames = num_frames * 12
         update_job(
             supabase,
             job_id,
-            progress=60,
-            status_message=f"Applying {direction['transition_effect']} across {total_video_frames} frames...",
+            progress=65,
+            status_message=f"Synthesizing {total_video_frames} fast frames...",
         )
         synthesize_controlled_frames(
             master_path=master_path,
@@ -264,8 +253,8 @@ def run_video_generation_pipeline(
         update_job(
             supabase,
             job_id,
-            progress=80,
-            status_message="Encoding 24 FPS MP4 video...",
+            progress=85,
+            status_message="Encoding MP4...",
         )
         output_mp4 = os.path.join(work_dir, "output.mp4")
         build_mp4_from_frames(work_dir=work_dir, output_path=output_mp4)
@@ -273,8 +262,8 @@ def run_video_generation_pipeline(
         update_job(
             supabase,
             job_id,
-            progress=92,
-            status_message="Uploading video to cloud storage...",
+            progress=94,
+            status_message="Uploading video...",
         )
         storage_path = f"{job_id}/animation.mp4"
         with open(output_mp4, "rb") as video_file:

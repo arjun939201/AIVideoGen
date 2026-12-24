@@ -2,7 +2,6 @@ import os
 import glob
 import subprocess
 
-
 def build_mp4_from_frames(work_dir: str, output_path: str):
     frame_files = sorted(glob.glob(os.path.join(work_dir, "frame_*.png")))
     if not frame_files:
@@ -17,8 +16,9 @@ def build_mp4_from_frames(work_dir: str, output_path: str):
         "-i", input_pattern,
         "-vf", "format=yuv420p",
         "-c:v", "libx264",
-        "-preset", "fast",
-        "-crf", "21",
+        "-preset", "ultrafast",
+        "-crf", "23",
+        "-threads", "1",
         "-movflags", "+faststart",
         output_path,
     ]

@@ -56,9 +56,14 @@ def generate_consistent_frame_prompts(user_prompt: str, style: str, num_frames: 
 
 def generate_single_image(prompt: str, seed: int, output_path: str, retries: int = 3):
     encoded_prompt = urllib.parse.quote(prompt, safe="")
-    base_endpoint = "https://pollinations.ai"
-    params = f"?width=768&height=512&seed={seed}&model=flux&nologo=true"
-    url = base_endpoint + encoded_prompt + params
+    url = urllib.parse.urlunparse((
+        "https",
+        "image.pollinations.ai",
+        "/prompt/" + encoded_prompt,
+        "",
+        f"width=768&height=512&seed={seed}&model=flux&nologo=true",
+        "",
+    ))
 
     for attempt in range(retries):
         try:

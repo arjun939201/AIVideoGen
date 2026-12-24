@@ -10,7 +10,7 @@ from video_builder import build_mp4_from_frames
 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 HF_TOKEN = os.getenv("HF_TOKEN")
-HF_MODEL_URL = "https://api-inference.huggingface.co/models/black-forest-labs/FLUX.1-schnell"
+HF_MODEL_URL = "https://huggingface.co"
 
 groq_client = Groq(api_key=GROQ_API_KEY)
 

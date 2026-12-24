@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Node / Vite frontend
+node_modules/
+frontend/dist/
+dist/
+*.local
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/
+
+# Temporary media renders
+*.mp4
+*.tmp

@@ -1,4 +1,5 @@
 import os
+import gc
 import re
 import json
 import time
@@ -10,12 +11,42 @@ import requests
 from PIL import Image, ImageEnhance, ImageFilter, ImageDraw
 from groq import Groq
 from supabase import Client
-from video_builder import stream_frames_to_mp4
+from video_builder import (
+    ALLOWED_XFADE_TRANSITIONS,
+    join_clips_with_xfade,
+    normalize_xfade_transition,
+    stream_frames_to_mp4,
+)
 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 POLLINATIONS_API_KEY = os.getenv("POLLINATIONS_API_KEY", "").strip()
 
+VALID_OBJECT_MOTIONS = (
+    "organic_sway",
+    "subject_float",
+    "water_ripple",
+    "character_breathe",
+    "parallax_drift",
+)
+VALID_ATMOSPHERE_EFFECTS = (
+    "fireflies",
+    "bubbles",
+    "rain",
+    "focus_pull",
+    "bloom_fade",
+)
+OUT_W = 768
+OUT_H = 512
+VIDEO_FPS = 24
+XFADE_DURATION_SECONDS = 0.5
+
 groq_client = Groq(api_key=GROQ_API_KEY)
+
+
+def _pick_valid(value: str, allowlist: tuple, fallback: str) -> str:
+    cleaned = (value or "").strip().lower()
+    return cleaned if cleaned in allowlist else fallback
+
 
 def update_job(supabase: Client, job_id: str, **fields):
     supabase.table("video_jobs").update(fields).eq("id", job_id).execute()
@@ -49,8 +80,16 @@ def direct_master_scene(user_prompt: str, style: str, motion_type: str, transiti
     )
 
     parsed = json.loads(response.choices[0].message.content)
-    chosen_motion = parsed.get("object_motion", "organic_sway") if motion_type == "auto" else motion_type
-    chosen_effect = parsed.get("transition_effect", "fireflies") if transition_effect == "auto" else transition_effect
+    chosen_motion = (
+        _pick_valid(parsed.get("object_motion"), VALID_OBJECT_MOTIONS, "organic_sway")
+        if motion_type == "auto"
+        else _pick_valid(motion_type, VALID_OBJECT_MOTIONS, "organic_sway")
+    )
+    chosen_effect = (
+        _pick_valid(parsed.get("transition_effect"), VALID_ATMOSPHERE_EFFECTS, "fireflies")
+        if transition_effect == "auto"
+        else _pick_valid(transition_effect, VALID_ATMOSPHERE_EFFECTS, "fireflies")
+    )
 
     return {
         "master_prompt": parsed.get("master_prompt", f"{style}, {user_prompt}, centered subject, vibrant lighting"),
@@ -61,6 +100,110 @@ def direct_master_scene(user_prompt: str, style: str, motion_type: str, transiti
             f"1.2s: Independent {chosen_motion} pixel deformation",
             "2.5s: Seamless loop cycle completion"
         ]),
+    }
+
+
+def direct_story_scenes(
+    user_prompt: str,
+    style: str,
+    scene_count: int,
+    motion_type: str = "auto",
+    transition_effect: str = "auto",
+    scene_transition: str = "auto",
+) -> dict:
+    """Splits a user story into 2-3 cohesive scenes sharing a visual bible."""
+    count = max(2, min(3, int(scene_count)))
+    allowed_xfades = ", ".join(f"'{t}'" for t in ALLOWED_XFADE_TRANSITIONS)
+    allowed_motions = ", ".join(f"'{m}'" for m in VALID_OBJECT_MOTIONS)
+    allowed_effects = ", ".join(f"'{e}'" for e in VALID_ATMOSPHERE_EFFECTS)
+
+    system_instruction = (
+        f"You are an expert 2.5D animated storyboard director. Break the user's story into EXACTLY {count} "
+        "consecutive, visually cohesive scenes (Beginning, Escalation/Journey, Climax/Resolution). "
+        "Every scene prompt MUST include the exact same art style, main character appearance, and color palette "
+        "so consecutive shots feel like one continuous animated film. Keep a single clear central subject per scene "
+        "with environmental elements (plants, water, hair, light, particles) suitable for smooth 2.5D animation. "
+        "Return ONLY valid JSON with keys: "
+        "'visual_bible' (short 1-sentence shared character, palette, and lighting anchor), "
+        f"'scene_transition' (one of: {allowed_xfades}), and "
+        f"'scenes' (list of EXACTLY {count} objects, each with keys: "
+        "'title' (2-4 words), "
+        "'master_prompt' (rich standalone image prompt incorporating visual_bible), "
+        f"'object_motion' (one of: {allowed_motions}), "
+        f"'transition_effect' (one of: {allowed_effects}), "
+        "'beat_note' (1 short sentence describing the story beat & motion))."
+    )
+
+    response = groq_client.chat.completions.create(
+        model="openai/gpt-oss-120b",
+        messages=[
+            {"role": "system", "content": system_instruction},
+            {
+                "role": "user",
+                "content": (
+                    f"Story: {user_prompt}\n"
+                    f"Style: {style}\n"
+                    f"Number of Scenes: {count}\n"
+                    f"Preferred Object Motion: {motion_type}\n"
+                    f"Preferred Atmosphere Effect: {transition_effect}\n"
+                    f"Preferred Scene Transition: {scene_transition}"
+                ),
+            },
+        ],
+        response_format={"type": "json_object"},
+        temperature=0.45,
+    )
+
+    parsed = json.loads(response.choices[0].message.content)
+    visual_bible = str(parsed.get("visual_bible") or f"{style} palette, cohesive central hero").strip()
+
+    raw_xfade = parsed.get("scene_transition", "fade") if scene_transition == "auto" else scene_transition
+    chosen_xfade = normalize_xfade_transition(raw_xfade)
+
+    raw_scenes = parsed.get("scenes") if isinstance(parsed.get("scenes"), list) else []
+    fallback_beats = ["Opening shot", "Mid-story turn", "Closing resolution"]
+    scenes = []
+
+    for idx in range(count):
+        raw = raw_scenes[idx] if idx < len(raw_scenes) and isinstance(raw_scenes[idx], dict) else {}
+        s_motion = (
+            _pick_valid(raw.get("object_motion"), VALID_OBJECT_MOTIONS, VALID_OBJECT_MOTIONS[idx % len(VALID_OBJECT_MOTIONS)])
+            if motion_type == "auto"
+            else _pick_valid(motion_type, VALID_OBJECT_MOTIONS, "organic_sway")
+        )
+        s_effect = (
+            _pick_valid(raw.get("transition_effect"), VALID_ATMOSPHERE_EFFECTS, VALID_ATMOSPHERE_EFFECTS[idx % len(VALID_ATMOSPHERE_EFFECTS)])
+            if transition_effect == "auto"
+            else _pick_valid(transition_effect, VALID_ATMOSPHERE_EFFECTS, "fireflies")
+        )
+        title = str(raw.get("title") or fallback_beats[idx]).strip()
+        prompt_text = str(raw.get("master_prompt") or "").strip()
+        if not prompt_text:
+            prompt_text = f"{style}, {visual_bible}, {fallback_beats[idx]}: {user_prompt}, centered subject, vibrant lighting"
+        elif visual_bible.lower()[:24] not in prompt_text.lower():
+            prompt_text = f"{prompt_text}. Consistent style: {visual_bible}"
+
+        beat_note = str(raw.get("beat_note") or f"{title} with {s_motion} & {s_effect}").strip()
+
+        scenes.append({
+            "index": idx,
+            "title": title,
+            "master_prompt": prompt_text,
+            "object_motion": s_motion,
+            "transition_effect": s_effect,
+            "beat_note": beat_note,
+        })
+
+    frame_notes = [
+        f"{s['title']} — {s['beat_note']} [{s['object_motion'].replace('_', ' ')} • {s['transition_effect'].replace('_', ' ')}]"
+        for s in scenes
+    ]
+
+    return {
+        "visual_bible": visual_bible,
+        "scene_transition": chosen_xfade,
+        "scenes": scenes,
+        "frame_notes": frame_notes,
     }
 
 def generate_master_image(prompt: str, seed: int, output_path: str, retries: int = 10):
@@ -223,7 +366,11 @@ def generate_raw_frame_stream(
             canvas_rgba = frame.convert("RGBA")
             paste_x = (out_w - sw) // 2 + sub_dx
             paste_y = (out_h - sh) // 2 + sub_dy
-            canvas_rgba.alpha_composite(scaled_fg, dest=(max(0, paste_x), max(0, paste_y)))
+            src_x = max(0, -paste_x)
+            src_y = max(0, -paste_y)
+            dst_x = max(0, paste_x)
+            dst_y = max(0, paste_y)
+            canvas_rgba.alpha_composite(scaled_fg, dest=(dst_x, dst_y), source=(src_x, src_y))
             frame = canvas_rgba.convert("RGB")
 
         # 3. Frame Transition & Atmospheric Effects
@@ -264,6 +411,43 @@ def generate_raw_frame_stream(
 
         yield frame.tobytes()
 
+
+def _render_single_25d_clip(
+    master_prompt: str,
+    seed: int,
+    master_path: str,
+    clip_path: str,
+    object_motion: str,
+    transition_effect: str,
+    total_video_frames: int,
+):
+    """Generates one master image, streams 2.5D animated RGB24 frames to MP4, then frees the image."""
+    generate_master_image(master_prompt, seed=seed, output_path=master_path)
+    try:
+        frame_stream = generate_raw_frame_stream(
+            master_path=master_path,
+            motion_type=object_motion,
+            transition_effect=transition_effect,
+            total_frames=total_video_frames,
+            out_w=OUT_W,
+            out_h=OUT_H,
+        )
+        stream_frames_to_mp4(
+            frame_bytes_iter=frame_stream,
+            width=OUT_W,
+            height=OUT_H,
+            fps=VIDEO_FPS,
+            output_path=clip_path,
+        )
+    finally:
+        if os.path.exists(master_path):
+            try:
+                os.remove(master_path)
+            except OSError:
+                pass
+        gc.collect()
+
+
 def run_video_generation_pipeline(
     job_id: str,
     prompt: str,
@@ -271,55 +455,132 @@ def run_video_generation_pipeline(
     num_frames: int,
     motion_type: str = "auto",
     transition_effect: str = "auto",
+    scene_count: int = 1,
+    scene_transition: str = "fade",
     supabase: Client = None,
 ):
     work_dir = os.path.join("/tmp", f"job_{job_id}")
     os.makedirs(work_dir, exist_ok=True)
+    safe_scene_count = max(1, min(3, int(scene_count or 1)))
+    total_video_frames = num_frames * 15
+    output_mp4 = os.path.join(work_dir, "output.mp4")
 
     try:
-        update_job(
-            supabase,
-            job_id,
-            status="processing",
-            progress=20,
-            status_message="Directing object motion & mesh deformation...",
-        )
-        direction = direct_master_scene(prompt, style, motion_type, transition_effect)
-        update_job(
-            supabase,
-            job_id,
-            progress=35,
-            frame_prompts=direction["frame_notes"],
-            status_message=f"Rendering master scene ({direction['object_motion']} + {direction['transition_effect']})...",
-        )
+        if safe_scene_count == 1:
+            update_job(
+                supabase,
+                job_id,
+                status="processing",
+                progress=20,
+                status_message="Directing object motion & mesh deformation...",
+            )
+            direction = direct_master_scene(prompt, style, motion_type, transition_effect)
+            update_job(
+                supabase,
+                job_id,
+                progress=35,
+                frame_prompts=direction["frame_notes"],
+                status_message=f"Rendering master scene ({direction['object_motion']} + {direction['transition_effect']})...",
+            )
 
-        fixed_seed = random.randint(10000, 9999999)
-        master_path = os.path.join(work_dir, "master.png")
-        generate_master_image(direction["master_prompt"], seed=fixed_seed, output_path=master_path)
+            fixed_seed = random.randint(10000, 9999999)
+            master_path = os.path.join(work_dir, "master.png")
+            update_job(
+                supabase,
+                job_id,
+                progress=55,
+                status_message=f"Generating & animating {total_video_frames} zero-flicker frames...",
+            )
+            _render_single_25d_clip(
+                master_prompt=direction["master_prompt"],
+                seed=fixed_seed,
+                master_path=master_path,
+                clip_path=output_mp4,
+                object_motion=direction["object_motion"],
+                transition_effect=direction["transition_effect"],
+                total_video_frames=total_video_frames,
+            )
+        else:
+            update_job(
+                supabase,
+                job_id,
+                status="processing",
+                progress=12,
+                status_message=f"Directing {safe_scene_count}-scene storyboard & visual bible...",
+            )
+            story = direct_story_scenes(
+                user_prompt=prompt,
+                style=style,
+                scene_count=safe_scene_count,
+                motion_type=motion_type,
+                transition_effect=transition_effect,
+                scene_transition=scene_transition,
+            )
+            update_job(
+                supabase,
+                job_id,
+                progress=20,
+                frame_prompts=story["frame_notes"],
+                status_message=f"Storyboard ready ({story['scene_transition']} transitions). Rendering {safe_scene_count} scenes...",
+            )
 
-        total_video_frames = num_frames * 15
-        update_job(
-            supabase,
-            job_id,
-            progress=75,
-            status_message=f"Animating {total_video_frames} object-motion frames...",
-        )
-        output_mp4 = os.path.join(work_dir, "output.mp4")
-        frame_stream = generate_raw_frame_stream(
-            master_path=master_path,
-            motion_type=direction["object_motion"],
-            transition_effect=direction["transition_effect"],
-            total_frames=total_video_frames,
-            out_w=768,
-            out_h=512,
-        )
-        stream_frames_to_mp4(
-            frame_bytes_iter=frame_stream,
-            width=768,
-            height=512,
-            fps=24,
-            output_path=output_mp4,
-        )
+            base_seed = random.randint(10000, 9999999)
+            clip_paths = []
+            clip_durations = []
+            scene_duration = total_video_frames / float(VIDEO_FPS)
+            progress_span = 62.0 / safe_scene_count
+
+            for idx, scene in enumerate(story["scenes"]):
+                scene_num = idx + 1
+                render_pct = int(20 + idx * progress_span + progress_span * 0.35)
+                update_job(
+                    supabase,
+                    job_id,
+                    progress=render_pct,
+                    status_message=(
+                        f"Scene {scene_num}/{safe_scene_count} ({scene['title']}): "
+                        f"rendering master & animating {total_video_frames} frames..."
+                    ),
+                )
+
+                master_path = os.path.join(work_dir, f"scene_{idx}_master.png")
+                clip_path = os.path.join(work_dir, f"scene_{idx}.mp4")
+
+                _render_single_25d_clip(
+                    master_prompt=scene["master_prompt"],
+                    seed=base_seed + idx * 1013,
+                    master_path=master_path,
+                    clip_path=clip_path,
+                    object_motion=scene["object_motion"],
+                    transition_effect=scene["transition_effect"],
+                    total_video_frames=total_video_frames,
+                )
+                clip_paths.append(clip_path)
+                clip_durations.append(scene_duration)
+
+            update_job(
+                supabase,
+                job_id,
+                progress=85,
+                status_message=f"Stitching {safe_scene_count} scenes with '{story['scene_transition']}' xfade transitions...",
+            )
+            join_clips_with_xfade(
+                clip_paths=clip_paths,
+                output_path=output_mp4,
+                transition=story["scene_transition"],
+                transition_duration=XFADE_DURATION_SECONDS,
+                clip_durations=clip_durations,
+                fps=VIDEO_FPS,
+            )
+
+            # Remove per-scene clips promptly before upload
+            for clip_path in clip_paths:
+                if os.path.exists(clip_path):
+                    try:
+                        os.remove(clip_path)
+                    except OSError:
+                        pass
+            gc.collect()
 
         update_job(
             supabase,
@@ -342,7 +603,11 @@ def run_video_generation_pipeline(
             job_id,
             status="completed",
             progress=100,
-            status_message="Animation ready!",
+            status_message=(
+                f"{safe_scene_count}-scene story ready!"
+                if safe_scene_count > 1
+                else "Animation ready!"
+            ),
             video_url=public_url,
         )
 
@@ -357,3 +622,4 @@ def run_video_generation_pipeline(
     finally:
         if os.path.exists(work_dir):
             shutil.rmtree(work_dir, ignore_errors=True)
+

@@ -4,6 +4,7 @@ create table if not exists public.video_jobs (
   id uuid primary key default gen_random_uuid(),
   prompt text not null,
   style text not null default 'cinematic anime',
+  num_frames integer not null default 4,
   status text not null default 'queued', -- queued, processing, completed, failed
   progress integer not null default 0,
   status_message text default 'Queued for generation...',
@@ -12,6 +13,10 @@ create table if not exists public.video_jobs (
   error_message text,
   created_at timestamptz not null default now()
 );
+
+-- Safe migration for existing databases created before num_frames was added
+alter table public.video_jobs
+  add column if not exists num_frames integer not null default 4;
 
 -- Enable Row Level Security (RLS)
 alter table public.video_jobs enable row level security;

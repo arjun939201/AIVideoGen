@@ -22,11 +22,13 @@ app.add_middleware(
 )
 
 class GenerateRequest(BaseModel):
-    prompt: str = Field(..., min_length=3, max_length=500)
+    prompt: str = Field(..., min_length=3, max_length=1200)
     style: str = Field(default="cinematic anime")
     num_frames: int = Field(default=4, ge=3, le=6)
     motion_type: str = Field(default="auto")
     transition_effect: str = Field(default="auto")
+    scene_count: int = Field(default=1, ge=1, le=3)
+    scene_transition: str = Field(default="fade")
 
 @app.get("/")
 def root():
@@ -39,6 +41,11 @@ def health_check():
 @app.post("/api/generate")
 def create_video_job(req: GenerateRequest, background_tasks: BackgroundTasks):
     job_id = str(uuid.uuid4())
+    initial_message = (
+        f"Story job queued ({req.scene_count} scenes)..."
+        if req.scene_count > 1
+        else "Job queued..."
+    )
     job_data = {
         "id": job_id,
         "prompt": req.prompt,
@@ -46,7 +53,7 @@ def create_video_job(req: GenerateRequest, background_tasks: BackgroundTasks):
         "num_frames": req.num_frames,
         "status": "queued",
         "progress": 5,
-        "status_message": "Job queued...",
+        "status_message": initial_message,
     }
 
     res = supabase.table("video_jobs").insert(job_data).execute()
@@ -61,9 +68,11 @@ def create_video_job(req: GenerateRequest, background_tasks: BackgroundTasks):
         num_frames=req.num_frames,
         motion_type=req.motion_type,
         transition_effect=req.transition_effect,
+        scene_count=req.scene_count,
+        scene_transition=req.scene_transition,
         supabase=supabase,
     )
-    return {"job_id": job_id, "status": "queued"}
+    return {"job_id": job_id, "status": "queued", "scene_count": req.scene_count}
 
 @app.get("/api/jobs/{job_id}")
 @app.get("/api/status/{job_id}")

@@ -11,9 +11,12 @@ import {
   CheckCircle2,
   AlertCircle,
   Layers,
+  BookOpen,
+  Clapperboard,
 } from "lucide-react";
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
+const XFADE_OVERLAP_SECONDS = 0.5;
 
 const ART_STYLES = [
   "cinematic anime",
@@ -41,10 +44,28 @@ const TRANSITION_EFFECTS = [
   { id: "bloom_fade", label: "Dreamy Bloom Fade" },
 ];
 
+const SCENE_TRANSITIONS = [
+  { id: "auto", label: "Auto AI Transition" },
+  { id: "fade", label: "Cross Fade" },
+  { id: "dissolve", label: "Soft Dissolve" },
+  { id: "smoothleft", label: "Smooth Slide Left" },
+  { id: "smoothright", label: "Smooth Slide Right" },
+  { id: "wipeleft", label: "Cinema Wipe Left" },
+  { id: "wiperight", label: "Cinema Wipe Right" },
+  { id: "fadeblack", label: "Fade Through Black" },
+  { id: "circleopen", label: "Iris Circle Open" },
+];
+
 const SAMPLE_PROMPTS = [
   "A tiny glowing spirit sitting beside a luminous sprout inside a glass terrarium at night",
   "A lone samurai standing on a misty mountain ridge under a giant golden moon",
   "Cozy futuristic ramen shop in a rainy neon Tokyo alley with warm steam rising",
+];
+
+const STORY_SAMPLE_PROMPTS = [
+  "A tiny glowing lantern spirit wakes inside an ancient mossy shrine at dusk, drifts across a misty river filled with floating fireflies, and discovers a towering blooming crystal tree under the starlit sky.",
+  "A young fox courier leaves a cozy sunlit bakery with a warm parcel, races through a rainy neon Tokyo alley reflecting lanterns on wet cobblestones, and delivers the glowing gift on a quiet rooftop overlooking the city.",
+  "A lone clockwork diver descends beside shimmering coral arches and rising bubbles, discovers a sunken library illuminated by bioluminescent jellyfish, and awakens a floating golden astrolabe in the central hall.",
 ];
 
 export default function App() {
@@ -53,6 +74,8 @@ export default function App() {
   const [numFrames, setNumFrames] = useState(4);
   const [motionType, setMotionType] = useState("auto");
   const [transitionEffect, setTransitionEffect] = useState("auto");
+  const [sceneCount, setSceneCount] = useState(1);
+  const [sceneTransition, setSceneTransition] = useState("fade");
 
   const [job, setJob] = useState(null);
   const [history, setHistory] = useState([]);
@@ -107,6 +130,31 @@ export default function App() {
     }, 2000);
   };
 
+  const isStoryMode = sceneCount > 1;
+  const perSceneSeconds = (numFrames * 15) / 24;
+  const totalDurationSeconds = isStoryMode
+    ? sceneCount * perSceneSeconds - (sceneCount - 1) * XFADE_OVERLAP_SECONDS
+    : perSceneSeconds;
+
+  const isDisplayedJobStory =
+    Array.isArray(job?.frame_prompts) &&
+    job.frame_prompts.some((note) => typeof note === "string" && note.includes(" — "));
+
+  const handleModeChange = (nextCount) => {
+    setSceneCount(nextCount);
+    if (nextCount > 1 && SAMPLE_PROMPTS.includes(prompt)) {
+      setPrompt(STORY_SAMPLE_PROMPTS[0]);
+    } else if (nextCount === 1 && STORY_SAMPLE_PROMPTS.includes(prompt)) {
+      setPrompt(SAMPLE_PROMPTS[0]);
+    }
+  };
+
+  const handleInspireMe = () => {
+    const bank = isStoryMode ? STORY_SAMPLE_PROMPTS : SAMPLE_PROMPTS;
+    const currentIdx = bank.indexOf(prompt);
+    setPrompt(bank[(currentIdx + 1) % bank.length]);
+  };
+
   const handleGenerate = async (e) => {
     e.preventDefault();
     if (!prompt.trim() || loading) return;
@@ -116,7 +164,9 @@ export default function App() {
     setJob({
       status: "queued",
       progress: 8,
-      status_message: "Initializing 2.5D object motion pipeline...",
+      status_message: isStoryMode
+        ? `Initializing ${sceneCount}-scene story pipeline...`
+        : "Initializing 2.5D object motion pipeline...",
       frame_prompts: [],
     });
 
@@ -130,6 +180,8 @@ export default function App() {
           num_frames: numFrames,
           motion_type: motionType,
           transition_effect: transitionEffect,
+          scene_count: sceneCount,
+          scene_transition: sceneTransition,
         }),
       });
 
@@ -172,28 +224,69 @@ export default function App() {
         {/* Left Controls Panel */}
         <form onSubmit={handleGenerate} className="lg:col-span-5 space-y-5">
           <div className="bg-zinc-900/70 border border-zinc-800 rounded-2xl p-5 space-y-5 shadow-xl">
+            {/* Generation Mode Toggle */}
+            <div>
+              <label className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-zinc-400 mb-2">
+                <BookOpen className="w-3.5 h-3.5 text-violet-400" />
+                Generation Mode
+              </label>
+              <div className="grid grid-cols-3 gap-1.5 bg-zinc-950 p-1 rounded-xl border border-zinc-800">
+                {[
+                  { count: 1, label: "Single Shot" },
+                  { count: 2, label: "2 Scenes" },
+                  { count: 3, label: "3 Scenes" },
+                ].map((opt) => (
+                  <button
+                    key={opt.count}
+                    type="button"
+                    onClick={() => handleModeChange(opt.count)}
+                    className={`py-2 px-2 rounded-lg text-xs font-medium transition cursor-pointer ${
+                      sceneCount === opt.count
+                        ? "bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white shadow-md shadow-violet-600/20"
+                        : "text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              {isStoryMode && (
+                <p className="text-[11px] text-zinc-500 mt-1.5">
+                  Splits your story into {sceneCount} cohesive 2.5D scenes stitched sequentially via FFmpeg xfade (&lt;512 MB RAM).
+                </p>
+              )}
+            </div>
+
             <div>
               <div className="flex items-center justify-between mb-2">
                 <label className="text-xs font-medium uppercase tracking-wider text-zinc-400">
-                  Scene Prompt
+                  {isStoryMode ? "Story Outline" : "Scene Prompt"}
                 </label>
                 <button
                   type="button"
-                  onClick={() =>
-                    setPrompt(SAMPLE_PROMPTS[(SAMPLE_PROMPTS.indexOf(prompt) + 1) % SAMPLE_PROMPTS.length])
-                  }
-                  className="text-xs text-violet-400 hover:text-violet-300 transition"
+                  onClick={handleInspireMe}
+                  className="text-xs text-violet-400 hover:text-violet-300 transition cursor-pointer"
                 >
                   Inspire me
                 </button>
               </div>
               <textarea
-                rows={3}
+                rows={isStoryMode ? 4 : 3}
+                maxLength={1200}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
-                placeholder="Describe your animated scene..."
+                placeholder={
+                  isStoryMode
+                    ? "Describe a short story with a beginning, middle, and ending..."
+                    : "Describe your animated scene..."
+                }
                 className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-3.5 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-violet-500 transition resize-none"
               />
+              {isStoryMode && (
+                <div className="text-right text-[11px] text-zinc-500 mt-1">
+                  {prompt.length}/1200
+                </div>
+              )}
             </div>
 
             {/* Art Style */}
@@ -242,7 +335,7 @@ export default function App() {
               <div>
                 <label className="flex items-center gap-1.5 text-xs font-medium text-zinc-400 mb-1.5">
                   <Wand2 className="w-3.5 h-3.5 text-fuchsia-400" />
-                  Atmosphere & Transition
+                  Atmosphere & Effect
                 </label>
                 <select
                   value={transitionEffect}
@@ -258,12 +351,36 @@ export default function App() {
               </div>
             </div>
 
+            {/* Scene Transition (Story Mode only) */}
+            {isStoryMode && (
+              <div>
+                <label className="flex items-center gap-1.5 text-xs font-medium text-zinc-400 mb-1.5">
+                  <Clapperboard className="w-3.5 h-3.5 text-emerald-400" />
+                  Scene Cut Transition (FFmpeg xfade • 0.5s)
+                </label>
+                <select
+                  value={sceneTransition}
+                  onChange={(e) => setSceneTransition(e.target.value)}
+                  className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2.5 text-xs text-zinc-200 focus:outline-none focus:border-violet-500"
+                >
+                  {SCENE_TRANSITIONS.map((tr) => (
+                    <option key={tr.id} value={tr.id}>
+                      {tr.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             {/* Duration / Frame Count Slider */}
             <div>
               <div className="flex items-center justify-between text-xs mb-1.5">
-                <span className="text-zinc-400 font-medium">Clip Duration (24 FPS)</span>
+                <span className="text-zinc-400 font-medium">
+                  {isStoryMode ? "Per-Scene Duration (24 FPS)" : "Clip Duration (24 FPS)"}
+                </span>
                 <span className="text-violet-400 font-semibold">
-                  {((numFrames * 15) / 24).toFixed(1)}s ({numFrames * 15} frames)
+                  {perSceneSeconds.toFixed(1)}s ({numFrames * 15}f)
+                  {isStoryMode ? ` • Total ~${totalDurationSeconds.toFixed(1)}s` : ""}
                 </span>
               </div>
               <input
@@ -284,12 +401,16 @@ export default function App() {
               {loading ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  Animating Objects ({elapsedSeconds}s)...
+                  {isStoryMode
+                    ? `Rendering Story (${elapsedSeconds}s)...`
+                    : `Animating Objects (${elapsedSeconds}s)...`}
                 </>
               ) : (
                 <>
                   <Sparkles className="w-4 h-4" />
-                  Generate Animated Video
+                  {isStoryMode
+                    ? `Generate ${sceneCount}-Scene Story`
+                    : "Generate Animated Video"}
                 </>
               )}
             </button>
@@ -347,13 +468,16 @@ export default function App() {
             <div className="p-4 border-t border-zinc-800/80 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2 text-xs text-zinc-400">
                 <Layers className="w-4 h-4 text-violet-400" />
-                <span>768×512 • H.264 MP4 • 24 FPS</span>
+                <span>
+                  768×512 • H.264 MP4 • 24 FPS
+                  {isDisplayedJobStory ? ` • ${job.frame_prompts.length}-Scene Story` : ""}
+                </span>
               </div>
 
               {job?.status === "completed" && job?.video_url && (
                 <a
                   href={job.video_url}
-                  download="frameflow-animation.mp4"
+                  download={isDisplayedJobStory ? "frameflow-story.mp4" : "frameflow-animation.mp4"}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-medium text-zinc-100 transition"
@@ -365,14 +489,18 @@ export default function App() {
             </div>
 
             {Array.isArray(job?.frame_prompts) && job.frame_prompts.length > 0 && (
-              <div className="px-4 pb-4 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div
+                className={`px-4 pb-4 grid grid-cols-1 gap-2.5 ${
+                  job.frame_prompts.length === 2 ? "sm:grid-cols-2" : "sm:grid-cols-3"
+                }`}
+              >
                 {job.frame_prompts.map((note, idx) => (
                   <div
                     key={idx}
                     className="bg-zinc-950/90 border border-zinc-800/80 rounded-xl p-2.5 text-[11px] text-zinc-400"
                   >
                     <span className="text-violet-400 font-semibold block mb-0.5">
-                      Keyframe {idx + 1}
+                      {isDisplayedJobStory ? `Scene ${idx + 1}` : `Keyframe ${idx + 1}`}
                     </span>
                     {note}
                   </div>

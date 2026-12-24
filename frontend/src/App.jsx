@@ -5,7 +5,7 @@ import {
   Play,
   Download,
   Loader2,
-  Camera,
+  Move,
   Wand2,
   Clock,
   CheckCircle2,
@@ -24,21 +24,21 @@ const ART_STYLES = [
 ];
 
 const CAMERA_MOTIONS = [
-  { id: "auto", label: "Auto AI Director" },
-  { id: "zoom_in", label: "Smooth Push In" },
-  { id: "zoom_out", label: "Wide Reveal Out" },
-  { id: "pan_right", label: "Glide Pan Right" },
-  { id: "pan_left", label: "Glide Pan Left" },
-  { id: "arc_drift", label: "Cinematic Arc Drift" },
+  { id: "auto", label: "Auto AI Object Motion" },
+  { id: "organic_sway", label: "Organic Wind & Plant Sway" },
+  { id: "subject_float", label: "2.5D Hero Subject Float" },
+  { id: "water_ripple", label: "Fluid Water & Glow Ripple" },
+  { id: "character_breathe", label: "Character Breathing Pulse" },
+  { id: "parallax_drift", label: "2.5D Depth Parallax Shift" },
 ];
 
 const TRANSITION_EFFECTS = [
-  { id: "auto", label: "Auto AI Mood" },
+  { id: "auto", label: "Auto AI Atmosphere" },
+  { id: "fireflies", label: "Glowing Fireflies" },
+  { id: "bubbles", label: "Rising Underwater Bubbles" },
+  { id: "rain", label: "Atmospheric Rain" },
   { id: "focus_pull", label: "Rack Focus Pull" },
   { id: "bloom_fade", label: "Dreamy Bloom Fade" },
-  { id: "fireflies", label: "Glowing Fireflies" },
-  { id: "rain", label: "Atmospheric Rain" },
-  { id: "clean_cut", label: "Pure Clean Motion" },
 ];
 
 const SAMPLE_PROMPTS = [
@@ -116,7 +116,7 @@ export default function App() {
     setJob({
       status: "queued",
       progress: 8,
-      status_message: "Initializing zero-disk render pipeline...",
+      status_message: "Initializing 2.5D object motion pipeline...",
       frame_prompts: [],
     });
 
@@ -157,13 +157,13 @@ export default function App() {
             </div>
             <div>
               <h1 className="font-semibold tracking-tight text-base leading-none">FrameFlow Studio</h1>
-              <p className="text-[11px] text-zinc-400 mt-1">24 FPS Pipe-Streamed Frame Engine</p>
+              <p className="text-[11px] text-zinc-400 mt-1">2.5D Object & Mesh-Warp Engine</p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 rounded-full">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            Zero-Flicker Engine Active
+            24 FPS Zero-Flicker Active
           </div>
         </div>
       </header>
@@ -219,12 +219,12 @@ export default function App() {
               </div>
             </div>
 
-            {/* Camera Motion & Transition Effect */}
+            {/* Object Motion & Transition Effect */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
                 <label className="flex items-center gap-1.5 text-xs font-medium text-zinc-400 mb-1.5">
-                  <Camera className="w-3.5 h-3.5 text-violet-400" />
-                  Camera Trajectory
+                  <Move className="w-3.5 h-3.5 text-violet-400" />
+                  Object Motion
                 </label>
                 <select
                   value={motionType}
@@ -242,7 +242,7 @@ export default function App() {
               <div>
                 <label className="flex items-center gap-1.5 text-xs font-medium text-zinc-400 mb-1.5">
                   <Wand2 className="w-3.5 h-3.5 text-fuchsia-400" />
-                  Frame Transition
+                  Atmosphere & Transition
                 </label>
                 <select
                   value={transitionEffect}
@@ -284,7 +284,7 @@ export default function App() {
               {loading ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  Rendering ({elapsedSeconds}s)...
+                  Animating Objects ({elapsedSeconds}s)...
                 </>
               ) : (
                 <>
@@ -338,7 +338,7 @@ export default function App() {
               ) : (
                 <div className="text-center px-6 space-y-2">
                   <Play className="w-10 h-10 text-zinc-700 mx-auto" />
-                  <p className="text-sm text-zinc-400">Your 24 FPS animation will preview here</p>
+                  <p className="text-sm text-zinc-400">Your 24 FPS 2.5D animation will preview here</p>
                 </div>
               )}
             </div>

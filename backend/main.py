@@ -65,6 +65,7 @@ def create_video_job(req: GenerateRequest, background_tasks: BackgroundTasks):
     )
     return {"job_id": job_id, "status": "queued"}
 
+@app.get("/api/jobs/{job_id}")
 @app.get("/api/status/{job_id}")
 def get_job_status(job_id: str):
     res = supabase.table("video_jobs").select("*").eq("id", job_id).single().execute()

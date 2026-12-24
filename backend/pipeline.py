@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import time
 import random
@@ -10,6 +11,7 @@ from supabase import Client
 from video_builder import build_mp4_from_frames
 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+POLLINATIONS_API_KEY = os.getenv("POLLINATIONS_API_KEY", "").strip()
 
 groq_client = Groq(api_key=GROQ_API_KEY)
 
@@ -54,31 +56,44 @@ def generate_consistent_frame_prompts(user_prompt: str, style: str, num_frames: 
     return frames[:num_frames]
 
 
-def generate_single_image(prompt: str, seed: int, output_path: str, retries: int = 3):
+def generate_single_image(prompt: str, seed: int, output_path: str, retries: int = 12):
     encoded_prompt = urllib.parse.quote(prompt, safe="")
-    url = urllib.parse.urlunparse((
-        "https",
-        "image.pollinations.ai",
-        "/prompt/" + encoded_prompt,
-        "",
-        f"width=768&height=512&seed={seed}&model=flux&nologo=true",
-        "",
-    ))
+    headers = {}
+    if POLLINATIONS_API_KEY:
+        headers["Authorization"] = f"Bearer {POLLINATIONS_API_KEY}"
 
     for attempt in range(retries):
+        model_name = "flux" if attempt < 6 else "turbo"
+        url = urllib.parse.urlunparse((
+            "https",
+            "image.pollinations.ai",
+            "/prompt/" + encoded_prompt,
+            "",
+            f"width=768&height=512&seed={seed}&model={model_name}&nologo=true",
+            "",
+        ))
+
         try:
-            resp = requests.get(url, timeout=90)
+            resp = requests.get(url, headers=headers, timeout=90)
             if resp.status_code == 200 and resp.content:
                 with open(output_path, "wb") as f:
                     f.write(resp.content)
                 return
+
+            if resp.status_code in (402, 429):
+                match = re.search(r"Retry after (\d+)s", resp.text)
+                wait_seconds = int(match.group(1)) + 3 if match else 47
+                time.sleep(wait_seconds)
+                continue
+
             if attempt == retries - 1:
                 raise RuntimeError(f"Image API error ({resp.status_code}): {resp.text[:200]}")
-            time.sleep(4)
+            time.sleep(6)
+
         except Exception as exc:
             if attempt == retries - 1:
                 raise RuntimeError(f"Image API error: {str(exc)}")
-            time.sleep(4)
+            time.sleep(6)
 
 
 def run_video_generation_pipeline(
@@ -118,9 +133,11 @@ def run_video_generation_pipeline(
                 supabase,
                 job_id,
                 progress=25 + int((idx / num_frames) * 45),
-                status_message=f"Generating keyframe {frame_num} of {num_frames}...",
+                status_message=f"Generating keyframe {frame_num} of {num_frames} (pacing free API)...",
             )
             generate_single_image(frame_prompt, seed=fixed_seed, output_path=frame_path)
+            if not POLLINATIONS_API_KEY and frame_num < num_frames:
+                time.sleep(46)
 
         # Step 3: Stitch & interpolate frames with FFmpeg
         update_job(

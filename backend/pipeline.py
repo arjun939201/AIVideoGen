@@ -3,16 +3,15 @@ import json
 import time
 import random
 import shutil
+import urllib.parse
+import requests
 from groq import Groq
-from huggingface_hub import InferenceClient
 from supabase import Client
 from video_builder import build_mp4_from_frames
 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
-HF_TOKEN = os.getenv("HF_TOKEN")
 
 groq_client = Groq(api_key=GROQ_API_KEY)
-hf_client = InferenceClient(api_key=HF_TOKEN)
 
 
 def update_job(supabase: Client, job_id: str, **fields):
@@ -56,22 +55,23 @@ def generate_consistent_frame_prompts(user_prompt: str, style: str, num_frames: 
 
 
 def generate_single_image(prompt: str, seed: int, output_path: str, retries: int = 3):
+    encoded_prompt = urllib.parse.quote(prompt)
+    url = f"https://pollinations.ai{encoded_prompt}?width=768&height=512&seed={seed}&model=flux&nologo=true"
+
     for attempt in range(retries):
         try:
-            image = hf_client.text_to_image(
-                prompt=prompt,
-                model="black-forest-labs/FLUX.1-schnell",
-                width=768,
-                height=512,
-                num_inference_steps=4,
-                seed=seed,
-            )
-            image.save(output_path)
-            return
+            resp = requests.get(url, timeout=90)
+            if resp.status_code == 200 and resp.content:
+                with open(output_path, "wb") as f:
+                    f.write(resp.content)
+                return
+            if attempt == retries - 1:
+                raise RuntimeError(f"Image API error ({resp.status_code}): {resp.text[:200]}")
+            time.sleep(4)
         except Exception as exc:
             if attempt == retries - 1:
                 raise RuntimeError(f"Image API error: {str(exc)}")
-            time.sleep(5)
+            time.sleep(4)
 
 
 def run_video_generation_pipeline(
